@@ -1,0 +1,142 @@
+from datetime import date, datetime
+import streamlit as st
+from devices import Device
+
+
+def run():
+    st.header("Geräteverwaltung")
+
+    raw_users = st.session_state.get("users", [])
+    user_ids = [getattr(u, "id", u) for u in raw_users] or ["default.user@mci.edu"]
+    devices = st.session_state.setdefault("devices", [])
+
+    meta = st.session_state.setdefault("device_meta", {})
+    now = datetime.now()
+
+    for idx, d in enumerate(devices):
+        if d.device_name not in meta:
+            meta[d.device_name] = {
+                "id": 1001 + idx,
+                "creation_date": now,
+                "last_update": now,
+                "end_of_life": date(2028, 12, 31),
+                "first_maintenance": date.today(),
+                "next_maintenance": date.today(),
+                "maintenance_interval": 90,
+                "maintenance_cost": 0.0,
+            }
+
+    st.subheader("Alle Geräte")
+    if devices:
+        rows = []
+        for d in devices:
+            m = meta[d.device_name]
+            rows.append(
+                {
+                    "ID": m["id"],
+                    "Name": d.device_name,
+                    "Verantwortlicher": d.managed_by_user_id,
+                    "End of Life": m["end_of_life"],
+                    "Erste Wartung": m["first_maintenance"],
+                    "Nächste Wartung": m["next_maintenance"],
+                    "Intervall (Tage)": m["maintenance_interval"],
+                    "Kosten (€)": m["maintenance_cost"],
+                    "Erstellt am": m["creation_date"].strftime("%Y-%m-%d %H:%M"),
+                    "Letzte Änderung": m["last_update"].strftime("%Y-%m-%d %H:%M"),
+                    "Aktiv": d.is_active,
+                }
+            )
+
+        event = st.dataframe(
+            rows,
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+        )
+        selected_rows = event.selection.rows
+        selected_device = devices[selected_rows[0]] if selected_rows else devices[0]
+    else:
+        st.info("Noch keine Geräte vorhanden.")
+        selected_device = None
+
+    st.divider()
+
+    col_edit, col_create = st.columns(2)
+
+    with col_edit:
+        st.subheader("Gerät ändern")
+        if selected_device:
+            old_name = selected_device.device_name
+            m = meta[old_name]
+
+            with st.form("edit_device_form"):
+                dev_id = st.number_input("ID (Inventarnummer)", min_value=1, step=1, value=int(m["id"]))
+                name = st.text_input("Name", value=old_name)
+                resp = st.selectbox(
+                    "Verantwortlicher",
+                    options=user_ids,
+                    index=user_ids.index(selected_device.managed_by_user_id)
+                    if selected_device.managed_by_user_id in user_ids
+                    else 0,
+                )
+                eol = st.date_input("End of Life", value=m["end_of_life"])
+                first_maint = st.date_input("Erste Wartung", value=m["first_maintenance"])
+                next_maint = st.date_input("Nächste Wartung", value=m["next_maintenance"])
+                interval = st.number_input(
+                    "Wartungsintervall (Tage)", min_value=1, step=1, value=int(m["maintenance_interval"])
+                )
+                cost = st.number_input(
+                    "Wartungskosten (€)", min_value=0.0, step=10.0, value=float(m["maintenance_cost"])
+                )
+                active = st.checkbox("Aktiv", value=selected_device.is_active)
+
+                if st.form_submit_button("Speichern"):
+                    clean_name = name.strip() or old_name
+                    selected_device.device_name = clean_name
+                    selected_device.set_managed_by_user_id(resp)
+                    selected_device.is_active = active
+
+                    meta.pop(old_name, None)
+                    meta[clean_name] = {
+                        "id": int(dev_id),
+                        "creation_date": m["creation_date"],
+                        "last_update": datetime.now(),
+                        "end_of_life": eol,
+                        "first_maintenance": first_maint,
+                        "next_maintenance": next_maint,
+                        "maintenance_interval": int(interval),
+                        "maintenance_cost": float(cost),
+                    }
+                    st.rerun()
+
+    with col_create:
+        st.subheader("Neues Gerät anlegen")
+        with st.form("create_device_form", clear_on_submit=True):
+            new_id = st.number_input("ID (Inventarnummer)", min_value=1, step=1, value=1010)
+            new_name = st.text_input("Name", placeholder="z. B. 3D-Drucker")
+            new_resp = st.selectbox("Verantwortlicher", options=user_ids)
+            new_eol = st.date_input("End of Life", value=date(2028, 12, 31))
+            new_first_maint = st.date_input("Erste Wartung", value=date.today())
+            new_next_maint = st.date_input("Nächste Wartung", value=date.today())
+            new_interval = st.number_input("Wartungsintervall (Tage)", min_value=1, step=1, value=90)
+            new_cost = st.number_input("Wartungskosten (€)", min_value=0.0, step=10.0, value=0.0)
+
+            if st.form_submit_button("Anlegen"):
+                if new_name.strip():
+                    clean_name = new_name.strip()
+                    now_dt = datetime.now()
+                    devices.append(Device(clean_name, new_resp))
+                    meta[clean_name] = {
+                        "id": int(new_id),
+                        "creation_date": now_dt,
+                        "last_update": now_dt,
+                        "end_of_life": new_eol,
+                        "first_maintenance": new_first_maint,
+                        "next_maintenance": new_next_maint,
+                        "maintenance_interval": int(new_interval),
+                        "maintenance_cost": float(new_cost),
+                    }
+                    st.rerun()
+                else:
+                    st.error("Bitte einen Gerätenamen eingeben.")
